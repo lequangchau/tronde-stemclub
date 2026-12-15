@@ -26,7 +26,7 @@ st.write("Công cụ trộn đề kiểm tra môn Vật lí theo cấu trúc c�
 
 st.divider()
 
-# ĐƯỜNG DẪN ĐẾN FILE MẪU
+# ĐƯỜNG DẪN FILE MẪU
 FILE_MAU_TEN = "TX_B9_MIX.docx"  # Đặt file TX_B9_MIX.docx cùng thư mục với main.py
 CLOUD_STORAGE_URL = "https://docs.google.com/document/d/1kNN3qXByIqA3pE9rBpat0JfY6v5iBGWi/edit?usp=sharing&ouid=109853281143982423134&rtpof=true&sd=true"
 
@@ -82,7 +82,7 @@ with st.container():
 
 st.divider()
 
-# 2. XỬ LÝ AN TOÀN XML CÔNG THỨC & HÌNH ẢNH
+# 2. HÀM XỬ LÝ AN TOÀN XML CÔNG THỨC & HÌNH ẢNH
 def get_elem_xml(node):
     """Lấy chuỗi XML an toàn từ bất kỳ phần tử XML/lxml nào"""
     if hasattr(node, 'xml'):
@@ -775,6 +775,56 @@ def doc_de_goc(file_stream):
     flush_cluster_to_blocks()
     return doc, phan1_blocks, phan2_blocks, phan3_blocks, phan4_blocks
 
+def gan_chi_so_de_goc(phan1_goc, phan2_goc, phan3_goc):
+    """Gắn chỉ số câu gốc (1..N) cho từng phần I, II, III để truy vết hoán vị"""
+    de_goc_info = {"p1": [], "p2": [], "p3": []}
+    sections = [
+        ("p1", phan1_goc),
+        ("p2", phan2_goc),
+        ("p3", phan3_goc),
+    ]
+    for sec_key, blocks in sections:
+        q_num = 1
+        for block in blocks:
+            items = block["items"] if block.get("is_cluster") else [block["item"]]
+            for q in items:
+                q["orig_q_num"] = q_num
+                de_goc_info[sec_key].append(q_num)
+                q_num += 1
+    return de_goc_info
+
+def tao_excel_bang_hoan_vi(danh_sach_ma_de, de_goc_info, hoan_vi_data):
+    """Xuất file Excel gồm 1 sheet Goc_sang_Ma_de dạng bảng dữ liệu thô"""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Goc_sang_Ma_de"
+
+    header = ["PHAN", "MaCauGoc", "GOC"]
+    for m in danh_sach_ma_de:
+        m_str = str(m)
+        header.append(int(m_str) if (m_str.isascii() and m_str.isdigit()) else m_str)
+    ws.append(header)
+
+    sections = [
+        (1, "p1"),
+        (2, "p2"),
+        (3, "p3"),
+    ]
+    for phan_num, sec_key in sections:
+        lookup_md = {
+            md: {entry["orig_q_num"]: entry["new_q_num"] for entry in hoan_vi_data[md][sec_key]}
+            for md in danh_sach_ma_de
+        }
+        for oq in de_goc_info.get(sec_key, []):
+            row = [phan_num, f"C{phan_num}_{oq}", oq]
+            for md in danh_sach_ma_de:
+                row.append(lookup_md[md].get(oq, ""))
+            ws.append(row)
+
+    out_io = io.BytesIO()
+    wb.save(out_io)
+    return out_io.getvalue()
+
 # 7. THIẾT LẬP THÔNG TIN GIAO DIỆN STREAMLIT
 with st.expander("⚙️ **THÔNG TIN TIÊU ĐỀ ĐỀ KIỂM TRA & CÁC MÃ ĐỀ**", expanded=True):
     col1, col2 = st.columns(2)
@@ -798,6 +848,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
     else:
         with st.spinner("Đang khởi tạo mã đề thi và xuất file Excel / Word đáp án..."):
             doc_goc_obj, phan1_goc, phan2_goc, phan3_goc, phan4_goc = doc_de_goc(uploaded_file)
+            de_goc_info = gan_chi_so_de_goc(phan1_goc, phan2_goc, phan3_goc)
             
             danh_sach_ma_de = [m.strip() for m in ds_ma_de_input.split(",") if m.strip()]
             if not danh_sach_ma_de:
@@ -821,6 +872,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                 
                 zip_buffer = io.BytesIO()
                 ma_de_answers = {}
+                hoan_vi_data = {}
 
                 with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED) as zip_file:
                     for ma_de in danh_sach_ma_de:
@@ -828,6 +880,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                         Thiet_Lap_Font_Times_New_Roman(doc)
                         rid_map = {}
                         ma_de_answers[ma_de] = {'p1': [], 'p2': [], 'p3': [], 'p4': []}
+                        hoan_vi_data[ma_de] = {'p1': [], 'p2': [], 'p3': []}
                         
                         sec_notes = []
                         if num_p1_total > 0: sec_notes.append(f"{num_p1_total} TN")
@@ -886,6 +939,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                     
                                     Render_Phuong_An_Phan_1(doc, doc_goc_obj, rid_map, opts, nhan_p1_word)
                                     ma_de_answers[ma_de]['p1'].append(correct_label)
+                                    hoan_vi_data[ma_de]['p1'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                     current_q_idx += 1
                                 else:
                                     c_items = block["items"]
@@ -934,6 +988,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                         
                                         Render_Phuong_An_Phan_1(doc, doc_goc_obj, rid_map, opts, nhan_p1_word)
                                         ma_de_answers[ma_de]['p1'].append(correct_label)
+                                        hoan_vi_data[ma_de]['p1'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                         current_q_idx += 1
 
                         # 4. TRỘN PHẦN II
@@ -978,6 +1033,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                         ans_chars.append(char)
                                         
                                     ma_de_answers[ma_de]['p2'].append("".join(ans_chars))
+                                    hoan_vi_data[ma_de]['p2'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                     current_q_idx += 1
                                 else:
                                     c_items = block["items"]
@@ -1025,6 +1081,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                             ans_chars.append(char)
                                             
                                         ma_de_answers[ma_de]['p2'].append("".join(ans_chars))
+                                        hoan_vi_data[ma_de]['p2'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                         current_q_idx += 1
 
                         # 5. TRỘN PHẦN III
@@ -1058,6 +1115,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                             append_elem(doc, sub_copied)
                                         
                                     ma_de_answers[ma_de]['p3'].append(str(q["correct"]).strip())
+                                    hoan_vi_data[ma_de]['p3'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                     current_q_idx += 1
                                 else:
                                     c_items = block["items"]
@@ -1094,6 +1152,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                                 append_elem(doc, sub_copied)
                                             
                                         ma_de_answers[ma_de]['p3'].append(str(q["correct"]).strip())
+                                        hoan_vi_data[ma_de]['p3'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                         current_q_idx += 1
 
                         # 6. TRỘN PHẦN IV (PHẦN TỰ LUẬN)
@@ -1191,7 +1250,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
 
                     header = ['Câu']
                     for m in danh_sach_ma_de:
-                        header.append(int(m) if str(m).isdigit() else str(m))
+                        header.append(int(m) if (str(m).isascii() and str(m).isdigit()) else str(m))
                     ws_excel.append(header)
 
                     first_md = danh_sach_ma_de[0]
@@ -1215,7 +1274,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                         row = [i + 1]
                         for md in danh_sach_ma_de:
                             val = str(ma_de_answers[md]['p3'][i]).strip()
-                            if val.isdigit():
+                            if val.isascii() and val.isdigit():
                                 val = int(val)
                             row.append(val)
                         ws_excel.append(row)
@@ -1238,6 +1297,12 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                     excel_io = io.BytesIO()
                     wb_excel.save(excel_io)
                     zip_file.writestr("Dap_an_cac_Ma_de.xlsx", excel_io.getvalue())
+
+                    # --- XUẤT FILE EXCEL BẢNG HOÁN VỊ ĐÁP ÁN TỪ ĐỀ GỐC SANG CÁC MÃ ĐỀ TRỘN ---
+                    hoan_vi_bytes = tao_excel_bang_hoan_vi(
+                        danh_sach_ma_de, de_goc_info, hoan_vi_data
+                    )
+                    zip_file.writestr("Bang_hoan_vi_dap_an.xlsx", hoan_vi_bytes)
 
                     # --- XUẤT FILE WORD ĐÁP ÁN PHẦN IV TỰ LUẬN (CHỈ KHI ĐỀ GỐC CÓ PHẦN IV) ---
                     if num_p4_total > 0:
@@ -1298,7 +1363,7 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                         doc_p4_ans.save(doc_p4_io)
                         zip_file.writestr("Dap_an_Tu_luan_cac_Ma_de.docx", doc_p4_io.getvalue())
 
-                st.success("🎉 Trộn đề thành công!")
+                st.success("🎉 Trộn đề thành công! (Đã bao gồm file Excel đáp án & file Excel bảng hoán vị đáp án)")
                 st.download_button(
                     label="📥 TẢI XUỐNG CÁC MÃ ĐỀ & FILE ĐÁP ÁN (.ZIP)",
                     data=zip_buffer.getvalue(),
