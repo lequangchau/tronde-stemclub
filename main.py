@@ -789,37 +789,58 @@ def gan_chi_so_de_goc(phan1_goc, phan2_goc, phan3_goc):
             items = block["items"] if block.get("is_cluster") else [block["item"]]
             for q in items:
                 q["orig_q_num"] = q_num
-                de_goc_info[sec_key].append(q_num)
+                if sec_key == "p2":
+                    sub_options = q.get("sub_options") or []
+                    if sub_options:
+                        for sub_idx, sub in enumerate(sub_options):
+                            orig_sub_label = chr(ord('a') + sub_idx)
+                            sub["orig_sub_label"] = orig_sub_label
+                            de_goc_info[sec_key].append(f"{q_num}{orig_sub_label}")
+                    else:
+                        de_goc_info[sec_key].append(str(q_num))
+                else:
+                    de_goc_info[sec_key].append(q_num)
                 q_num += 1
     return de_goc_info
 
 def tao_excel_bang_hoan_vi(danh_sach_ma_de, de_goc_info, hoan_vi_data):
-    """Xuất file Excel gồm 1 sheet Goc_sang_Ma_de dạng bảng dữ liệu thô"""
+    """Xuất file Excel bảng hoán vị theo mẫu chuẩn (gồm hoán vị ý a, b, c, d của Phần II)"""
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Goc_sang_Ma_de"
+    ws.title = "Sheet1"
 
-    header = ["PHAN", "MaCauGoc", "GOC"]
-    for m in danh_sach_ma_de:
-        m_str = str(m)
-        header.append(int(m_str) if (m_str.isascii() and m_str.isdigit()) else m_str)
+    header = ["PHAN", "MaCauGoc", "GOC"] + [str(m).strip() for m in danh_sach_ma_de] + ["ChuDe", "MucDo"]
     ws.append(header)
 
-    sections = [
-        (1, "p1"),
-        (2, "p2"),
-        (3, "p3"),
-    ]
-    for phan_num, sec_key in sections:
-        lookup_md = {
-            md: {entry["orig_q_num"]: entry["new_q_num"] for entry in hoan_vi_data[md][sec_key]}
-            for md in danh_sach_ma_de
-        }
-        for oq in de_goc_info.get(sec_key, []):
-            row = [phan_num, f"C{phan_num}_{oq}", oq]
-            for md in danh_sach_ma_de:
-                row.append(lookup_md[md].get(oq, ""))
-            ws.append(row)
+    lookup_p1 = {
+        md: {entry["orig_q_num"]: entry["new_q_num"] for entry in hoan_vi_data[md]["p1"]}
+        for md in danh_sach_ma_de
+    }
+    for oq in de_goc_info.get("p1", []):
+        row = [1, f"C1_{oq}", oq] + [lookup_p1[md].get(oq, "") for md in danh_sach_ma_de] + [None, None]
+        ws.append(row)
+
+    lookup_p2 = {
+        md: {entry["orig_key"]: entry["new_key"] for entry in hoan_vi_data[md]["p2"]}
+        for md in danh_sach_ma_de
+    }
+    for orig_key in de_goc_info.get("p2", []):
+        row = [2, f"C2_{orig_key}", orig_key] + [lookup_p2[md].get(orig_key, "") for md in danh_sach_ma_de] + [None, None]
+        ws.append(row)
+
+    lookup_p3 = {
+        md: {entry["orig_q_num"]: entry["new_q_num"] for entry in hoan_vi_data[md]["p3"]}
+        for md in danh_sach_ma_de
+    }
+    for oq in de_goc_info.get("p3", []):
+        row = [3, f"C3_{oq}", oq] + [lookup_p3[md].get(oq, "") for md in danh_sach_ma_de] + [None, None]
+        ws.append(row)
+
+    font_mau = Font(name='Times New Roman', size=12, bold=False)
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, min_col=1, max_col=ws.max_column):
+        for cell in row:
+            cell.font = font_mau
+            cell.number_format = 'General'
 
     out_io = io.BytesIO()
     wb.save(out_io)
@@ -1031,9 +1052,20 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                         
                                         char = "Đ" if sub["is_correct"] == "Đúng" else "S"
                                         ans_chars.append(char)
+
+                                        new_sub_label = chr(ord('a') + s_idx)
+                                        orig_sub_label = sub.get("orig_sub_label", new_sub_label)
+                                        hoan_vi_data[ma_de]['p2'].append({
+                                            "orig_key": f"{q['orig_q_num']}{orig_sub_label}",
+                                            "new_key": f"{current_q_idx}{new_sub_label}"
+                                        })
+                                    if not subs:
+                                        hoan_vi_data[ma_de]['p2'].append({
+                                            "orig_key": str(q["orig_q_num"]),
+                                            "new_key": str(current_q_idx)
+                                        })
                                         
                                     ma_de_answers[ma_de]['p2'].append("".join(ans_chars))
-                                    hoan_vi_data[ma_de]['p2'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                     current_q_idx += 1
                                 else:
                                     c_items = block["items"]
@@ -1079,9 +1111,20 @@ if st.button("🚀 Bước 2: Bắt Đầu Trộn Đề & Tạo File Đáp Án",
                                             
                                             char = "Đ" if sub["is_correct"] == "Đúng" else "S"
                                             ans_chars.append(char)
+
+                                            new_sub_label = chr(ord('a') + s_idx)
+                                            orig_sub_label = sub.get("orig_sub_label", new_sub_label)
+                                            hoan_vi_data[ma_de]['p2'].append({
+                                                "orig_key": f"{q['orig_q_num']}{orig_sub_label}",
+                                                "new_key": f"{current_q_idx}{new_sub_label}"
+                                            })
+                                        if not subs:
+                                            hoan_vi_data[ma_de]['p2'].append({
+                                                "orig_key": str(q["orig_q_num"]),
+                                                "new_key": str(current_q_idx)
+                                            })
                                             
                                         ma_de_answers[ma_de]['p2'].append("".join(ans_chars))
-                                        hoan_vi_data[ma_de]['p2'].append({"orig_q_num": q["orig_q_num"], "new_q_num": current_q_idx})
                                         current_q_idx += 1
 
                         # 5. TRỘN PHẦN III
